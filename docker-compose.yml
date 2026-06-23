@@ -1,0 +1,72 @@
+name: strands-temporal-dev
+
+# Lightweight Temporal dev stack with an optional worker.
+# For production, swap the SQLite-backed persistence for PostgreSQL
+# and run the official temporalio/temporal image with --db-driver postgres.
+#
+# Bring up Temporal + worker:
+#   docker compose --profile with-worker up
+#
+# Bring up just Temporal (run worker on host):
+#   docker compose up -d temporal
+#   strands-temporal-worker        # in another shell
+#
+# Pass secrets via a .env file in the same directory; see .env.example.
+
+services:
+  temporal:
+    image: temporalio/temporal:latest
+    command: >
+      server start-dev
+        --ip 0.0.0.0
+        --port 7233
+        --ui-port 8080
+        --db-filename /var/temporal/data/temporal.db
+        --log-level info
+        --log-stdout
+    ports:
+      - "7233:7233"   # gRPC frontend
+      - "8080:8080"   # Web UI: http://localhost:8080
+    environment:
+      - TEMPORAL_BROADCAST_ADDRESS=temporal:7233
+    volumes:
+      - temporal-data:/var/temporal/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  worker:
+    profiles: ["with-worker"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: strands-temporal-worker:latest
+    depends_on:
+      temporal:
+        condition: service_healthy
+    # All env vars come from the host environment / .env file.
+    # Anything unset falls back to the value after `:-`.
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
+      - TEMPORAL_TASK_QUEUE=${TEMPORAL_TASK_QUEUE:-strands-temporal}
+      - MODEL_PROVIDER=${MODEL_PROVIDER:-openai_responses}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-4-5}
+      - AWS_REGION=${AWS_REGION:-us-east-1}
+      - AGENT_NAME=${AGENT_NAME:-Atlas}
+      - SYSTEM_PROMPT=${SYSTEM_PROMPT:-You are a helpful AI assistant.}
+      - MAX_MESSAGES_BEFORE_CONTINUE_AS_NEW=${MAX_MESSAGES_BEFORE_CONTINUE_AS_NEW:-200}
+      - AGENT_ACTIVITY_TIMEOUT=${AGENT_ACTIVITY_TIMEOUT:-300}
+      - AGENT_ACTIVITY_ATTEMPTS=${AGENT_ACTIVITY_ATTEMPTS:-3}
+      - MCP_STDIO_CMD=${MCP_STDIO_CMD:-}
+      - MCP_DEFAULT_TIMEOUT_SECONDS=${MCP_DEFAULT_TIMEOUT_SECONDS:-30}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    restart: unless-stopped
+
+volumes:
+  temporal-data:
